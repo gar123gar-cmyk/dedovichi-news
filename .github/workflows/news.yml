@@ -5,6 +5,9 @@ on:
     - cron: '0 5 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   news:
     runs-on: ubuntu-latest
@@ -17,8 +20,15 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Проверить файлы
+      - name: Собрать и опубликовать новости
+        env:
+          VK_TOKEN: ${{ secrets.VK_TOKEN }}
+        run: python main.py
+
+      - name: Сохранить историю публикаций
         run: |
-          pwd
-          ls -la
-          python main.py
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+          git add published.json
+          git diff --cached --quiet || git commit -m "Обновлена история новостей"
+          git push
