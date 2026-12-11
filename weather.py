@@ -3,21 +3,30 @@ import os
 import requests
 from datetime import datetime
 from PIL import Image, ImageDraw, ImageFont
-from io import BytesIO
 
-LAT = 56.85
-LON = 29.32
+# Координаты Дедовичей
+LAT = 57.5516
+LON = 29.9468
 
+GROUP_ID = 208601837
+VK_TOKEN = os.environ["VK_TOKEN"]
+VK_VERSION = "5.199"
+
+# Получаем прогноз погоды
 url = (
     "https://api.open-meteo.com/v1/forecast"
     f"?latitude={LAT}&longitude={LON}"
     "&current=temperature_2m,relative_humidity_2m,"
-    "apparent_temperature,precipitation,wind_speed_10m"
+    "apparent_temperature,wind_speed_10m"
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
-    "precipitation_probability_max&timezone=Europe/Moscow"
+    "precipitation_probability_max"
+    "&timezone=Europe/Moscow"
 )
 
-data = requests.get(url, timeout=30).json()
+response = requests.get(url, timeout=30)
+response.raise_for_status()
+data = response.json()
+
 current = data["current"]
 daily = data["daily"]
 
@@ -53,87 +62,154 @@ weather_codes = {
     95: "Гроза"
 }
 
-condition = weather_codes.get(daily["weather_code"][0], "Погода")
+condition = weather_codes.get(
+    daily["weather_code"][0], "Переменная погода"
+)
 
+# Создаём картинку
 W, H = 1200, 800
 img = Image.new("RGB", (W, H), "#dceefa")
 draw = ImageDraw.Draw(img)
 
 try:
-    title_font = ImageFont.truetype("DejaVuSans-Bold.ttf", 66)
-    big_font = ImageFont.truetype("DejaVuSans-Bold.ttf", 110)
-    font = ImageFont.truetype("DejaVuSans.ttf", 38)
-except:
+    title_font = ImageFont.truetype(
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 62
+    )
+    big_font = ImageFont.truetype(
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 120
+    )
+    font = ImageFont.truetype(
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 38
+    )
+except OSError:
     title_font = big_font = font = ImageFont.load_default()
 
-draw.rounded_rectangle((45, 45, 1155, 755), radius=45, fill="#ffffff")
-draw.text((100, 95), "ПОГОДА В ДЕДОВИЧАХ", font=title_font, fill="#244c70")
-draw.text((100, 225), f"{temp:+}°", font=big_font, fill="#2675a8")
-draw.text((570, 260), condition, font=title_font, fill="#244c70")
+draw.rounded_rectangle(
+    (40, 40, 1160, 760),
+    radius=45,
+    fill="#ffffff"
+)
+
+draw.text(
+    (90, 90),
+    "ПОГОДА В ДЕДОВИЧАХ",
+    font=title_font,
+    fill="#244c70"
+)
+
+draw.text(
+    (100, 220),
+    f"{temp:+}°",
+    font=big_font,
+    fill="#2675a8"
+)
+
+draw.text(
+    (570, 270),
+    condition,
+    font=title_font,
+    fill="#244c70"
+)
 
 lines = [
     f"Ощущается как: {feels:+}°",
     f"Сегодня: {minimum:+}° ... {maximum:+}°",
     f"Вероятность осадков: {rain}%",
     f"Ветер: {wind} км/ч",
-    f"Влажность: {humidity}%",
+    f"Влажность: {humidity}%"
 ]
 
-y = 430
+y = 420
+
 for line in lines:
-    draw.text((110, y), line, font=font, fill="#35536b")
-    y += 58
+    draw.text(
+        (110, y),
+        line,
+        font=font,
+        fill="#35536b"
+    )
+    y += 55
 
-draw.text((110, 690), "Хорошего дня! Подслушано Дедовичи", font=font, fill="#2675a8")
+draw.text(
+    (100, 700),
+    "Хорошего дня! Подслушано Дедовичи",
+    font=font,
+    fill="#2675a8"
+)
 
-img.save("weather.jpg", quality=90)
+img.save("weather.jpg", quality=92)
 
-token = os.environ["VK_TOKEN"]
-group_id = 208601837
-
-upload_server = requests.post(
+# Загружаем фотографию в VK
+upload_response = requests.post(
     "https://api.vk.com/method/photos.getWallUploadServer",
-    data={"group_id": group_id, "access_token": token, "v": "5.199"}
-).json()["response"]["upload_url"]
+    data={
+        "group_id": GROUP_ID,
+        "access_token": VK_TOKEN,
+        "v": VK_VERSION
+    },
+    timeout=30
+).json()
+
+if "error" in upload_response:
+    raise Exception(upload_response["error"])
+
+upload_url = upload_response["response"]["upload_url"]
 
 with open("weather.jpg", "rb") as photo:
-    uploaded = requests.post(upload_server, files={"photo": photo}).json()
+    uploaded = requests.post(
+        upload_url,
+        files={"photo": photo},
+        timeout=60
+    ).json()
 
-saved = requests.post(
+saved_response = requests.post(
     "https://api.vk.com/method/photos.saveWallPhoto",
     data={
-        "group_id": group_id,
+        "group_id": GROUP_ID,
         "photo": uploaded["photo"],
         "server": uploaded["server"],
         "hash": uploaded["hash"],
-        "access_token": token,
-        "v": "5.199"
-    }
-).json()["response"][0]
+        "access_token": VK_TOKEN,
+        "v": VK_VERSION
+    },
+    timeout=30
+).json()
 
+if "error" in saved_response:
+    raise Exception(saved_response["error"])
+
+saved = saved_response["response"][0]
+
+# Текст публикации
 message = (
-    f"🌤 Доброе утро, Дедовичи!\n\n"
-    f"Сегодня: {condition.lower()}.\n"
-    f"Температура сейчас {temp:+}°, ощущается как {feels:+}°.\n"
-    f"За день: от {minimum:+}° до {maximum:+}°.\n"
-    f"Вероятность осадков — {rain}%.\n"
-    f"Ветер — {wind} км/ч.\n\n"
-    "Желаем всем хорошего дня! ❤️"
+    "🌤 Доброе утро, Дедовичи!\n\n"
+    f"Сегодня в нашем посёлке: {condition.lower()}.\n"
+    f"🌡 Сейчас {temp:+}°, ощущается как {feels:+}°.\n"
+    f"📊 За день: от {minimum:+}° до {maximum:+}°.\n"
+    f"🌧 Вероятность осадков: {rain}%.\n"
+    f"💨 Ветер: {wind} км/ч.\n"
+    f"💧 Влажность: {humidity}%.\n\n"
+    "Желаем всем хорошего дня! ❤️\n"
+    "Подслушано Дедовичи"
 )
 
+# Публикуем запись
 result = requests.post(
     "https://api.vk.com/method/wall.post",
     data={
-        "owner_id": -group_id,
+        "owner_id": -GROUP_ID,
         "from_group": 1,
         "message": message,
-        "attachments": f"photo{saved['owner_id']}_{saved['id']}",
-        "access_token": token,
-        "v": "5.199"
-    }
+        "attachments": (
+            f"photo{saved['owner_id']}_{saved['id']}"
+        ),
+        "access_token": VK_TOKEN,
+        "v": VK_VERSION
+    },
+    timeout=30
 ).json()
 
 if "error" in result:
     raise Exception(result["error"])
 
-print("Публикация погоды успешно создана!")
+print("Погода успешно опубликована!")
