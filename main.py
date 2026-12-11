@@ -135,18 +135,12 @@ def main():
         )
 
         print("Публикуем:", item["title"])
-
         publish_to_vk(message)
 
         published.add(item["link"])
         save_published(published)
 
         new_count += 1
-
-    print("Новых публикаций:", new_count)
-
-if __name__ == "__main__":
-    main()
 
     print("Новых публикаций:", new_count)
 
