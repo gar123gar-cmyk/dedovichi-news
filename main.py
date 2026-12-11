@@ -1,11 +1,16 @@
 import os
 import urllib.request
+import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 import json
 
 RSS_URL = "http://xml.informpskov.ru/zagolovki-pai.php"
+VK_TOKEN = os.environ.get("VK_TOKEN")
+VK_API = "https://api.vk.com/method/wall.post"
+VK_VERSION = "5.199"
+STATE_FILE = "published.json"
 
 def get_news():
     request = urllib.request.Request(
@@ -44,26 +49,60 @@ def get_news():
 
     return news
 
+def load_published():
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as file:
+            return set(json.load(file))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return set()
+
+def save_published(published):
+    with open(STATE_FILE, "w", encoding="utf-8") as file:
+        json.dump(sorted(published), file, ensure_ascii=False, indent=2)
+
+def publish_to_vk(message):
+    if not VK_TOKEN:
+        raise RuntimeError("Не найден секрет VK_TOKEN в GitHub")
+
+    data = urllib.parse.urlencode({
+        "access_token": VK_TOKEN,
+        "v": VK_VERSION,
+        "message": message,
+        "from_group": 1
+    }).encode("utf-8")
+
+    request = urllib.request.Request(VK_API, data=data)
+    with urllib.request.urlopen(request, timeout=30) as response:
+        result = json.loads(response.read().decode("utf-8"))
+
+    if "error" in result:
+        raise RuntimeError("Ошибка VK API: " + str(result["error"]))
+
+    print("Запись опубликована. ID:", result["response"]["post_id"])
+
 def main():
     news = get_news()
+    published = load_published()
 
     if not news:
         print("Новых материалов о Дедовичах не найдено.")
         return
 
-    print("Найдено материалов:", len(news))
+    for item in news:
+        if item["link"] in published:
+            continue
 
-    for item in news[:3]:
-        post = (
+        message = (
             "📰 Новости Дедовичей и района\n\n"
             + item["title"]
             + "\n\nПодробнее: "
             + item["link"]
         )
-        print("\n--- ПРЕДПРОСМОТР ---\n")
-        print(post)
 
-    print("\nПубликация пока отключена. Это тестовый режим.")
+        print("Подготовлена новость:", item["title"])
+        publish_to_vk(message)
+        published.add(item["link"])
+        save_published(published)
 
 if __name__ == "__main__":
     main()
