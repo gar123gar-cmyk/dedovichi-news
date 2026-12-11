@@ -6,7 +6,11 @@ from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 import json
 
-RSS_URL = "http://xml.informpskov.ru/zagolovki-pai.php"
+RSS_URLS = [
+    "http://xml.informpskov.ru/vse-zagolovki.php",
+    "http://xml.informpskov.ru/zagolovki-pai.php"
+]
+
 VK_TOKEN = os.environ.get("VK_TOKEN")
 VK_API = "https://api.vk.com/method/wall.post"
 VK_VERSION = "5.199"
@@ -14,48 +18,58 @@ VK_GROUP_ID = -208601837
 STATE_FILE = "published.json"
 
 def get_news():
-    request = urllib.request.Request(
-        RSS_URL,
-        headers={"User-Agent": "DedovichiNewsBot/1.0"}
-    )
-
-    with urllib.request.urlopen(request, timeout=30) as response:
-        root = ET.fromstring(response.read())
-
     news = []
+    seen_links = set()
 
-    for item in root.findall(".//item"):
-        title = item.findtext("title", "").strip()
-        link = item.findtext("link", "").strip()
-        description = item.findtext("description", "").strip()
-        pub_date = item.findtext("pubDate", "")
-
-        text = (title + " " + description).lower()
-
-        if "дедович" not in text:
-            continue
+    for rss_url in RSS_URLS:
+        print("Проверяем источник:", rss_url)
 
         try:
-            date = parsedate_to_datetime(pub_date)
+            request = urllib.request.Request(
+                rss_url,
+                headers={"User-Agent": "DedovichiNewsBot/1.0"}
+            )
 
-            if date.tzinfo is None:
-                date = date.replace(tzinfo=timezone.utc)
+            with urllib.request.urlopen(request, timeout=30) as response:
+                root = ET.fromstring(response.read())
 
-            age = datetime.now(timezone.utc) - date
+            for item in root.findall(".//item"):
+                title = item.findtext("title", "").strip()
+                link = item.findtext("link", "").strip()
+                description = item.findtext("description", "").strip()
+                pub_date = item.findtext("pubDate", "")
 
-            if age < timedelta(0) or age > timedelta(hours=48):
-                continue
+                text = (title + " " + description).lower()
 
-        except Exception:
-            continue
+                if "дедович" not in text:
+                    continue
 
-        if title and link:
-            news.append({
-                "title": title,
-                "link": link,
-                "description": description
-            })
+                try:
+                    date = parsedate_to_datetime(pub_date)
 
+                    if date.tzinfo is None:
+                        date = date.replace(tzinfo=timezone.utc)
+
+                    age = datetime.now(timezone.utc) - date
+
+                    if age < timedelta(0) or age > timedelta(hours=48):
+                        continue
+
+                except Exception:
+                    continue
+
+                if title and link and link not in seen_links:
+                    news.append({
+                        "title": title,
+                        "link": link,
+                        "description": description
+                    })
+                    seen_links.add(link)
+
+        except Exception as error:
+            print("Ошибка источника:", error)
+
+    print("Всего найдено местных материалов:", len(news))
     return news
 
 def load_published():
@@ -92,9 +106,7 @@ def publish_to_vk(message):
         result = json.loads(response.read().decode("utf-8"))
 
     if "error" in result:
-        raise RuntimeError(
-            "Ошибка VK API: " + str(result["error"])
-        )
+        raise RuntimeError("Ошибка VK API: " + str(result["error"]))
 
     print("Запись опубликована. ID:", result["response"]["post_id"])
 
@@ -130,6 +142,11 @@ def main():
         save_published(published)
 
         new_count += 1
+
+    print("Новых публикаций:", new_count)
+
+if __name__ == "__main__":
+    main()
 
     print("Новых публикаций:", new_count)
 
