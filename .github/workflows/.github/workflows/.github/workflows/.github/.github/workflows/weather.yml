@@ -1,0 +1,28 @@
+
+name: Погода Дедовичи
+
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+
+jobs:
+  weather:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Установить библиотеки
+        run: pip install requests pillow
+
+      - name: Опубликовать погоду
+        env:
+          VK_TOKEN: ${{ secrets.VK_TOKEN }}
+        run: python weather.py
