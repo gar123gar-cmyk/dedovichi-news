@@ -23,6 +23,12 @@ jobs:
       - name: Установить библиотеки
         run: pip install requests
 
+      - name: Установить сертификаты Минцифры
+        run: |
+          curl -s https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt -o russian_root_ca.crt
+          curl -s https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt -o russian_sub_ca.crt
+          cat russian_root_ca.crt russian_sub_ca.crt >> "$(python -m certifi)"
+
       - name: Собрать и опубликовать новости
         env:
           VK_TOKEN: ${{ secrets.VK_TOKEN }}
