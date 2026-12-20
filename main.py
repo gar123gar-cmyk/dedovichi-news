@@ -80,11 +80,13 @@ def gigachat_token():
             "Authorization": f"Basic {GIGA_AUTH_KEY}",
             "RqUID": str(uuid.uuid4()),
             "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": "DedovichiNews/1.0",
         },
         data={"scope": "GIGACHAT_API_PERS"},
         timeout=30,
     )
-    r.raise_for_status()
+    if r.status_code != 200:
+        raise RuntimeError(f"OAuth ошибка {r.status_code}: {r.text[:300]}")
     GIGA_TOKEN = r.json()["access_token"]
     return GIGA_TOKEN
 
@@ -107,16 +109,18 @@ def rewrite(text):
             headers={
                 "Authorization": f"Bearer {tok}",
                 "Content-Type": "application/json",
+                "User-Agent": "DedovichiNews/1.0",
             },
             json={
-                "model": "GigaChat",
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.7,
                 "max_tokens": 300,
             },
             timeout=60,
         )
-        r.raise_for_status()
+        if r.status_code != 200:
+            print(f"  GigaChat вернул {r.status_code}: {r.text[:300]}")
+            return None
         answer = r.json()["choices"][0]["message"]["content"].strip()
         return answer if len(answer) > 20 else None
     except Exception as e:
