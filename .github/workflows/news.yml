@@ -2,7 +2,7 @@ name: Новости Дедовичей
 
 on:
   schedule:
-    - cron: '0 5 * * *'
+    - cron: "20 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,6 @@ permissions:
 jobs:
   news:
     runs-on: ubuntu-latest
-
     steps:
       - name: Получить код
         uses: actions/checkout@v4
@@ -19,21 +18,21 @@ jobs:
       - name: Установить Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.11"
+
+      - name: Установить библиотеки
+        run: pip install requests
 
       - name: Собрать и опубликовать новости
         env:
           VK_TOKEN: ${{ secrets.VK_TOKEN }}
+          GIGA_AUTH_KEY: ${{ secrets.GIGA_AUTH_KEY }}
         run: python main.py
 
       - name: Сохранить историю публикаций
         run: |
           git config user.name "GitHub Actions"
           git config user.email "actions@github.com"
-          if [ -f published.json ]; then
-            git add published.json
-            git diff --cached --quiet || git commit -m "Обновлена история новостей"
-            git push
-          else
-            echo "Файл истории пока не создан."
-          fi
+          git add published.json
+          git diff --cached --quiet || git commit -m "История публикаций"
+          git push
