@@ -23,22 +23,9 @@ jobs:
       - name: Установить библиотеки
         run: pip install requests
 
-      - name: Установить сертификаты Минцифры
-        run: |
-          curl -f -sS -o root.zip https://gu-st.ru/content/lending/linux_russian_trusted_root_ca_pem.zip
-          curl -f -sS -o sub.zip https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.zip
-          mkdir certs_root certs_sub
-          unzip -o root.zip -d certs_root
-          unzip -o sub.zip -d certs_sub
-          sudo cp certs_root/*.crt /usr/local/share/ca-certificates/
-          sudo cp certs_sub/*.crt /usr/local/share/ca-certificates/
-          sudo update-ca-certificates
-
       - name: Собрать и опубликовать новости
         env:
           VK_TOKEN: ${{ secrets.VK_TOKEN }}
-          GIGA_AUTH_KEY: ${{ secrets.GIGA_AUTH_KEY }}
-          REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
         run: python main.py
 
       - name: Сохранить историю публикаций
