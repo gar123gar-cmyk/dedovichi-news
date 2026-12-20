@@ -25,14 +25,16 @@ jobs:
 
       - name: Установить сертификаты Минцифры
         run: |
-          curl -s https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt -o russian_root_ca.crt
-          curl -s https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt -o russian_sub_ca.crt
-          cat russian_root_ca.crt russian_sub_ca.crt >> "$(python -m certifi)"
+          sudo mkdir -p /usr/local/share/ca-certificates
+          sudo curl -f https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt -o /usr/local/share/ca-certificates/russian_root_ca.crt
+          sudo curl -f https://gu-st.ru/content/lending/russian_sub_ca_pem.crt -o /usr/local/share/ca-certificates/russian_sub_ca.crt
+          sudo update-ca-certificates
 
       - name: Собрать и опубликовать новости
         env:
           VK_TOKEN: ${{ secrets.VK_TOKEN }}
           GIGA_AUTH_KEY: ${{ secrets.GIGA_AUTH_KEY }}
+          REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
         run: python main.py
 
       - name: Сохранить историю публикаций
