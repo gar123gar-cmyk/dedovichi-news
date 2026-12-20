@@ -25,9 +25,13 @@ jobs:
 
       - name: Установить сертификаты Минцифры
         run: |
-          sudo mkdir -p /usr/local/share/ca-certificates
-          sudo curl -f https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt -o /usr/local/share/ca-certificates/russian_root_ca.crt
-          sudo curl -f https://gu-st.ru/content/lending/russian_sub_ca_pem.crt -o /usr/local/share/ca-certificates/russian_sub_ca.crt
+          curl -f -sS -o root.zip https://gu-st.ru/content/lending/linux_russian_trusted_root_ca_pem.zip
+          curl -f -sS -o sub.zip https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.zip
+          mkdir certs_root certs_sub
+          unzip -o root.zip -d certs_root
+          unzip -o sub.zip -d certs_sub
+          sudo cp certs_root/*.crt /usr/local/share/ca-certificates/
+          sudo cp certs_sub/*.crt /usr/local/share/ca-certificates/
           sudo update-ca-certificates
 
       - name: Собрать и опубликовать новости
