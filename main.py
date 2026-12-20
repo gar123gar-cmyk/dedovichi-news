@@ -1,148 +1,160 @@
 import os
-import urllib.request
-import urllib.parse
-import xml.etree.ElementTree as ET
-from datetime import datetime, timezone, timedelta
-from email.utils import parsedate_to_datetime
 import json
+import time
+import uuid
+import requests
 
-RSS_URLS = [
-    "https://informpskov.ru/rss.xml",
-    "https://pln-pskov.ru/rss.php"
-]
+VK_API = "https://api.vk.ru/method/"
 
-VK_TOKEN = os.environ.get("VK_TOKEN")
-VK_API = "https://api.vk.com/method/wall.post"
-VK_VERSION = "5.199"
-VK_GROUP_ID = -208601837
-STATE_FILE = "published.json"
+# ===== НАСТРОЙКИ =====
+GROUP_ID = 208601837   # твоя новостная группа
+SOURCES = ["dedovichirajon", "voice.dedovichi", "club174105472"]
+HISTORY_FILE = "published.json"
+HOURS_BACK = 24
 
-def get_news():
-    news = []
-    seen_links = set()
+VK_TOKEN = os.environ["VK_TOKEN"]
+GIGA_AUTH_KEY = os.environ.get("GIGA_AUTH_KEY", "")
+GIGA_TOKEN = None  # кэш токена
 
-    for rss_url in RSS_URLS:
-        print("Проверяем источник:", rss_url)
 
-        try:
-            request = urllib.request.Request(
-                rss_url,
-                headers={"User-Agent": "DedovichiNewsBot/1.0"}
-            )
+def vk(method, params):
+    params = dict(params)
+    params["access_token"] = VK_TOKEN
+    params["v"] = "5.199"
+    r = requests.get(VK_API + method, params=params, timeout=30)
+    data = r.json()
+    if "error" in data:
+        raise RuntimeError(f"Ошибка VK ({method}): {data['error']}")
+    return data["response"]
 
-            with urllib.request.urlopen(request, timeout=30) as response:
-                root = ET.fromstring(response.read())
 
-            for item in root.findall(".//item"):
-                title = item.findtext("title", "").strip()
-                link = item.findtext("link", "").strip()
-                description = item.findtext("description", "").strip()
-                pub_date = item.findtext("pubDate", "")
-
-                text = (title + " " + description).lower()
-
-                if "дедович" not in text:
-                    continue
-
-                try:
-                    date = parsedate_to_datetime(pub_date)
-
-                    if date.tzinfo is None:
-                        date = date.replace(tzinfo=timezone.utc)
-
-                    age = datetime.now(timezone.utc) - date
-
-                    if age < timedelta(0) or age > timedelta(hours=48):
-                        continue
-
-                except Exception:
-                    continue
-
-                if title and link and link not in seen_links:
-                    news.append({
-                        "title": title,
-                        "link": link,
-                        "description": description
-                    })
-                    seen_links.add(link)
-
-        except Exception as error:
-            print("Ошибка источника:", error)
-
-    print("Всего найдено местных материалов:", len(news))
-    return news
-
-def load_published():
+def load_history():
     try:
-        with open(STATE_FILE, "r", encoding="utf-8") as file:
-            return set(json.load(file))
-    except (FileNotFoundError, json.JSONDecodeError):
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            return set(json.load(f))
+    except (OSError, json.JSONDecodeError):
         return set()
 
-def save_published(published):
-    with open(STATE_FILE, "w", encoding="utf-8") as file:
-        json.dump(
-            sorted(published),
-            file,
-            ensure_ascii=False,
-            indent=2
+
+def save_history(seen):
+    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        json.dump(sorted(seen), f, ensure_ascii=False)
+
+
+def clean_text(t):
+    return " ".join(t.replace("\n\n", "\n").split()).strip()
+
+
+def collect_news(seen):
+    cutoff = time.time() - HOURS_BACK * 3600
+    news = []
+    for src in SOURCES:
+        print(f"Проверяем источник: {src}")
+        try:
+            resp = vk("wall.get", {"domain": src, "count": 25, "filter": "owner"})
+        except RuntimeError as e:
+            print(f"  Не удалось получить посты: {e}")
+            continue
+        for item in resp.get("items", []):
+            key = f"{src}_{item['id']}"
+            if key in seen or item.get("date", 0) < cutoff:
+                continue
+            text = clean_text(item.get("text", ""))
+            if len(text) < 60 or item.get("marked_as_ads"):
+                continue
+            news.append({"key": key, "source": src, "text": text})
+    return news
+
+
+def gigachat_token():
+    global GIGA_TOKEN
+    if GIGA_TOKEN:
+        return GIGA_TOKEN
+    r = requests.post(
+        "https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
+        headers={
+            "Authorization": f"Basic {GIGA_AUTH_KEY}",
+            "RqUID": str(uuid.uuid4()),
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        data={"scope": "GIGACHAT_API_PERS"},
+        timeout=30,
+    )
+    r.raise_for_status()
+    GIGA_TOKEN = r.json()["access_token"]
+    return GIGA_TOKEN
+
+
+def rewrite(text):
+    """Переписывает новость своими словами. Возвращает текст или None."""
+    if not GIGA_AUTH_KEY:
+        print("  GigaChat не настроен (секрет не заполнен).")
+        return None
+    try:
+        tok = gigachat_token()
+        prompt = (
+            "Ты редактор местного паблика посёлка Дедовичи Псковской области. "
+            "Перепиши новость совершенно другими словами, своими: 2-3 коротких "
+            "предложения, живой простой русский, без канцелярита, без ссылок "
+            "на источник, без упоминания того, откуда взята информация. "
+            "Не добавляй фактов, которых нет в тексте.\n\nНовость:\n" + text
         )
+        r = requests.post(
+            "https://gigachat.devices.sberbank.ru/v1/chat/completions",
+            headers={"Authorization": f"Bearer {tok}",
+                     "Content-Type": "application/json"},
+            json={
+                "model": "GigaChat",
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.7,
+                "max_tokens": 300,
+            },
+            timeout=60,
+        )
+        r.raise_for_status()
+        answer = r.json()["choices"][0]["message"]["content"].strip()
+        return answer if len(answer) > 20 else None
+    except Exception as e:
+        print(f"  GigaChat не ответил: {e}")
+        return None
 
-def publish_to_vk(message):
-    if not VK_TOKEN:
-        raise RuntimeError("Не найден секрет VK_TOKEN")
 
-    data = urllib.parse.urlencode({
-        "access_token": VK_TOKEN,
-        "v": VK_VERSION,
-        "owner_id": VK_GROUP_ID,
-        "message": message,
-        "from_group": 1
-    }).encode("utf-8")
+def post_to_vk(text):
+    vk("wall.post", {
+        "owner_id": -GROUP_ID,
+        "from_group": 1,
+        "message": text,
+    })
+    print("Опубликовано.")
 
-    request = urllib.request.Request(VK_API, data=data)
-
-    with urllib.request.urlopen(request, timeout=30) as response:
-        result = json.loads(response.read().decode("utf-8"))
-
-    if "error" in result:
-        raise RuntimeError("Ошибка VK API: " + str(result["error"]))
-
-    print("Запись опубликована. ID:", result["response"]["post_id"])
 
 def main():
-    if not VK_TOKEN:
-        raise RuntimeError("Не найден секрет VK_TOKEN в GitHub")
+    seen = load_history()
+    news = collect_news(seen)
+    print(f"Найдено свежих материалов: {len(news)}")
 
-    news = get_news()
-    published = load_published()
-
-    if not news:
-        print("Новых материалов о Дедовичах не найдено.")
-        return
-
-    new_count = 0
-
-    for item in news:
-        if item["link"] in published:
+    published = set()
+    for n in news:
+        print(f"\nОбрабатываем пост от {n['source']}:\n{n['text'][:200]}...")
+        new_text = rewrite(n["text"])
+        if not new_text:
+            print("  Пропускаем: нет пересказа (не публикуем чужой текст).")
             continue
+        print(f"  Пересказ: {new_text}")
+        try:
+            post_to_vk(new_text)
+            published.add(n["key"])
+            time.sleep(5)  # пауза между постами
+        except RuntimeError as e:
+            print(f"  Не удалось опубликовать: {e}")
 
-        message = (
-            "📰 Новости Дедовичей и района\n\n"
-            + item["title"]
-            + "\n\nПодробнее: "
-            + item["link"]
-        )
+    if published:
+        save_history(seen | published)
+        print(f"\nОпубликовано постов: {len(published)}")
+    else:
+        save_history(seen)
+        print("\nНовых постов не опубликовано.")
 
-        print("Публикуем:", item["title"])
-        publish_to_vk(message)
-
-        published.add(item["link"])
-        save_published(published)
-
-        new_count += 1
-
-    print("Новых публикаций:", new_count)
 
 if __name__ == "__main__":
     main()
