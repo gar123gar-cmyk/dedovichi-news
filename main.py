@@ -24,7 +24,14 @@ def vk(method, params):
     params["access_token"] = VK_TOKEN
     params["v"] = "5.199"
     r = requests.get(VK_API + method, params=params, timeout=30)
-    data = r.json()
+    try:
+        data = r.json()
+    except ValueError:
+        # VK вернул не JSON (сбой, HTML-страницу, пустой ответ)
+        raise RuntimeError(
+            f"Ошибка VK ({method}): ответ не JSON "
+            f"(HTTP {r.status_code}): {r.text[:200]!r}"
+        )
     if "error" in data:
         raise RuntimeError(f"Ошибка VK ({method}): {data['error']}")
     return data["response"]
@@ -82,7 +89,7 @@ def main():
     news = collect_news(seen)
     print(f"Найдено свежих материалов: {len(news)}")
 
-    published = set()
+    published_any = False
     for n in news:
         text = n["text"]
         if ADD_SOURCE:
@@ -90,16 +97,19 @@ def main():
         print(f"\nПубликуем пост от {n['source']}:\n{text[:200]}...")
         try:
             post_to_vk(text)
-            published.add(n["key"])
-            time.sleep(5)
         except RuntimeError as e:
             print(f"  Не удалось опубликовать: {e}")
-
-    if published:
-        save_history(seen | published)
-        print(f"\nОпубликовано постов: {len(published)}")
-    else:
+            continue
+        # записываем сразу после успешной публикации,
+        # чтобы сбой в середине запуска не привёл к повторам
+        seen.add(n["key"])
         save_history(seen)
+        published_any = True
+        time.sleep(5)
+
+    if published_any:
+        print("\nПосты опубликованы, история сохранена.")
+    else:
         print("\nНовых постов не опубликовано.")
 
 
