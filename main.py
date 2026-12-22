@@ -14,7 +14,7 @@ SOURCES = [
 ]
 HISTORY_FILE = "published.json"
 HOURS_BACK = 24
-ADD_SOURCE = True   # True — добавлять в конец поста строку «Источник: ...»
+ADD_SOURCE = False  # False — НЕ добавлять строку «Источник: ...» в конец поста
 
 VK_TOKEN = os.environ["VK_TOKEN"]
 
@@ -86,7 +86,7 @@ def main():
     for n in news:
         text = n["text"]
         if ADD_SOURCE:
-            text += f"\n\nИсточник: https://vk.com/{n['source'].replace('club', 'club')}"
+            text += f"\n\nИсточник: https://vk.com/{n['source']}"
         print(f"\nПубликуем пост от {n['source']}:\n{text[:200]}...")
         try:
             post_to_vk(text)
