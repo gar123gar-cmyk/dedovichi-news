@@ -14,7 +14,8 @@ SOURCES = [
 ]
 HISTORY_FILE = "published.json"
 HOURS_BACK = 24
-ADD_SOURCE = False  # False — НЕ добавлять строку «Источник: ...» в конец поста
+ADD_SOURCE = False   # False — НЕ добавлять строку «Источник: ...» в конец поста
+MAX_PHOTOS = 10      # максимум фото на один пост (лимит VK)
 
 VK_TOKEN = os.environ["VK_TOKEN"]
 
@@ -54,6 +55,18 @@ def clean_text(t):
     return " ".join(t.replace("\n\n", "\n").split()).strip()
 
 
+def get_photo_ids(item):
+    # собираем «photo{owner_id}_{id}» из вложений поста
+    photos = []
+    for att in item.get("attachments", []):
+        if att.get("type") == "photo" and "photo" in att:
+            p = att["photo"]
+            photos.append(f"photo{p['owner_id']}_{p['id']}")
+        if len(photos) >= MAX_PHOTOS:
+            break
+    return photos
+
+
 def collect_news(seen):
     cutoff = time.time() - HOURS_BACK * 3600
     news = []
@@ -69,18 +82,22 @@ def collect_news(seen):
             if key in seen or item.get("date", 0) < cutoff:
                 continue
             text = clean_text(item.get("text", ""))
-            if len(text) < 60:
+            photos = get_photo_ids(item)
+            if len(text) < 60 and not photos:
                 continue
-            news.append({"key": key, "source": name, "text": text})
+            news.append({"key": key, "source": name, "text": text, "photos": photos})
     return news
 
 
-def post_to_vk(text):
-    vk("wall.post", {
+def post_to_vk(text, photos):
+    params = {
         "owner_id": -GROUP_ID,
         "from_group": 1,
         "message": text,
-    })
+    }
+    if photos:
+        params["attachments"] = ",".join(photos)
+    vk("wall.post", params)
     print("Опубликовано.")
 
 
@@ -94,9 +111,11 @@ def main():
         text = n["text"]
         if ADD_SOURCE:
             text += f"\n\nИсточник: https://vk.com/{n['source']}"
-        print(f"\nПубликуем пост от {n['source']}:\n{text[:200]}...")
+        photos = n["photos"]
+        print(f"\nПубликуем пост от {n['source']} "
+              f"(фото: {len(photos)}):\n{text[:200]}...")
         try:
-            post_to_vk(text)
+            post_to_vk(text, photos)
         except RuntimeError as e:
             print(f"  Не удалось опубликовать: {e}")
             continue
