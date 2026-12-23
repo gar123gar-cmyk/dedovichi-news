@@ -23,6 +23,4 @@ jobs:
 
       - name: Run bot
         env:
-          VK_TOKEN: ${{ secrets.VK_TOKEN }}
-          TARGET_GROUP_ID: ${{ secrets.TARGET_GROUP_ID }}
-        run: python main.py
+          VK_TOKEN: ${{ secrets.VK_TOKEN
