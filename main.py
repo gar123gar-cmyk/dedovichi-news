@@ -1,6 +1,8 @@
 import os
 import json
 import time
+import hashlib
+import re
 import requests
 
 VK_API = "https://api.vk.ru/method/"
@@ -14,9 +16,10 @@ SOURCES = [
 ]
 HISTORY_FILE = "published.json"
 HOURS_BACK = 24
-ADD_SOURCE = False   # False — НЕ добавлять строку «Источник: ...» в конец поста
-MAX_PHOTOS = 10      # максимум вложений на один пост (лимит VK)
-MAX_POST_LEN = 3500  # обрезка длинного текста
+ADD_SOURCE = False
+MAX_PHOTOS = 10
+MAX_POST_LEN = 3500
+MAX_HISTORY = 2000   # сколько последних записей хранить в памяти
 
 VK_TOKEN = os.environ["VK_TOKEN"]
 
@@ -32,17 +35,32 @@ def vk(method, **params):
     return data["response"]
 
 
+def norm_text(text):
+    """Приводит текст к виду для сравнения: без регистра, пунктуации и лишних пробелов."""
+    t = text.lower()
+    t = re.sub(r"https?://\S+", "", t)      # ссылки убираем — они разные у каждого источника
+    t = re.sub(r"[^а-яёa-z0-9]+", " ", t)   # пунктуация и символы — в пробелы
+    return " ".join(t.split())
+
+
+def text_hash(text):
+    return hashlib.md5(norm_text(text).encode("utf-8")).hexdigest()
+
+
 def load_history():
     try:
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-            return set(json.load(f))
+            data = json.load(f)
+        return {"ids": set(data.get("ids", [])), "texts": set(data.get("texts", []))}
     except Exception:
-        return set()
+        return {"ids": set(), "texts": set()}
 
 
 def save_history(history):
+    ids = sorted(history["ids"])[-MAX_HISTORY:]
+    texts = sorted(history["texts"])[-MAX_HISTORY:]
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(sorted(history), f, ensure_ascii=False)
+        json.dump({"ids": ids, "texts": texts}, f, ensure_ascii=False)
 
 
 def collect_attachments(post):
@@ -78,7 +96,7 @@ def main():
 
         for post in posts:
             pid = f"{post['owner_id']}_{post['id']}"
-            if pid in history:
+            if pid in history["ids"]:
                 continue
             if post.get("date", 0) < border:
                 continue
@@ -87,6 +105,13 @@ def main():
 
             text = (post.get("text") or "").strip()
             if not text:
+                continue
+
+            # защита от дублей: сравниваем текст со всеми уже опубликованными
+            th = text_hash(text)
+            if th in history["texts"]:
+                print(f"[-] Дубль пропущен: {pid} (такая новость уже выходила)")
+                history["ids"].add(pid)
                 continue
 
             source_label = ""
@@ -102,7 +127,8 @@ def main():
                    message=message,
                    attachments=attachments)
                 print(f"[+] Опубликовано: {pid} — {message[:60].replace(chr(10), ' ')}")
-                history.add(pid)
+                history["ids"].add(pid)
+                history["texts"].add(th)
                 published += 1
             except Exception as e:
                 print(f"[!] Ошибка публикации {pid} — {e}")
